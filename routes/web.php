@@ -62,24 +62,33 @@ Route::get('/admin/otp', [AdminOtpController::class, 'showOtpForm'])
 // Route::get('/admin/otp', [AdminOtpController::class, 'showOtpForm'])
 //     ->name('admin.otp');
 
+// Throttled: a six-digit code with a ten-minute life and unlimited guesses
+// is a million tries, which is minutes of scripted traffic. Five attempts
+// per minute per IP leaves a mistyping admin alone and ends that.
 Route::post('/admin/otp', [AdminOtpController::class, 'verifyOtp'])
+    ->middleware('throttle:5,1')
     ->name('admin.otp.verify');
 
 Route::post('/admin/otp/resend', [AdminOtpController::class, 'resendOtp'])
+    ->middleware('throttle:3,1')
     ->name('admin.otp.resend');
 
-
-// Admin Profile Routes
-Route::get('admin/profile', [AdminController::class, 'profile'])->name('admin_profile');
-Route::put('admin/profile', [AdminController::class, 'updateAdminProfile'])->name('update_admin_profile');
 
 Route::post('logout', [AuthenticatedSessionController::class, 'destroy'])
     ->name('logout');
 Auth::routes();
 
-Route::group(['middleware' => ['auth', \App\Http\Middleware\IsAdmin::class]], function () {
-    // Route::group([
-//     'middleware' => ['auth', 'admin.otp', \App\Http\Middleware\IsAdmin::class]], function () {
+// 'admin.otp' added: `auth` proves a password was accepted, and this proves
+// the code was too. Without it the panel trusted any authenticated session,
+// including one left behind by an OTP email that failed to send.
+//
+// Admin Profile moved INSIDE this group. It sat outside with no middleware
+// at all — `route:list` showed GET and PUT admin/profile carrying only
+// `web`, so they were reachable without being logged in.
+Route::group(['middleware' => ['auth', 'admin.otp', \App\Http\Middleware\IsAdmin::class]], function () {
+    Route::get('admin/profile', [AdminController::class, 'profile'])->name('admin_profile');
+    Route::put('admin/profile', [AdminController::class, 'updateAdminProfile'])->name('update_admin_profile');
+
     Route::get('/admin', [HomeController::class, 'index'])->name('admin');
     Route::resource('admin/site-settings', '\App\Http\Controllers\Admin\SettingsController');
 

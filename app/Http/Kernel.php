@@ -64,7 +64,9 @@ class Kernel extends HttpKernel
         'signed' => \App\Http\Middleware\ValidateSignature::class,
         'throttle' => \Illuminate\Routing\Middleware\ThrottleRequests::class,
         'verified' => \Illuminate\Auth\Middleware\EnsureEmailIsVerified::class,
-        // 'admin.otp' => \App\Http\Middleware\EnsureAdminOtpVerified::class,
+        // Second factor. Commented out, this alias was the reason nothing
+        // enforced the OTP but a single Auth::logout() inside a controller.
+        'admin.otp' => \App\Http\Middleware\EnsureAdminOtpVerified::class,
         'permission' => \App\Http\Middleware\CheckPermission::class,
         'vendor.active' => \App\Http\Middleware\CheckVendorActive::class,
     ];

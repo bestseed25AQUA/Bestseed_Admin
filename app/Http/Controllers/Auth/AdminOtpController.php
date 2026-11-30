@@ -55,6 +55,18 @@ class AdminOtpController extends Controller
         Auth::login($user);
         $request->session()->regenerate();
 
+        // The ONE place this marker is written, and only after a real code
+        // has been matched. EnsureAdminOtpVerified lets a session into the
+        // panel on the strength of it, so nothing else may set it.
+        //
+        // Written AFTER regenerate(), which starts a fresh session id — set
+        // before, it would be discarded and every admin page would bounce
+        // straight back to the login form.
+        $request->session()->put(
+            \App\Http\Middleware\EnsureAdminOtpVerified::VERIFIED_AT,
+            now()->timestamp
+        );
+
         return redirect()->route('admin');
     }
 
