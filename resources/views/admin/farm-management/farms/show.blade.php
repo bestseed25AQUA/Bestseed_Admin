@@ -530,8 +530,20 @@
                                                 @if ($tank->status)
                                                     <tr class="collapse" id="harvestTank{{ $tank->id }}">
                                                         <td colspan="7" class="bg-light">
+                                                            {{-- Confirmed before it submits, the same way the app
+                                                                 asks. Deactivating ends the crop, freezes the
+                                                                 tank and takes its feed out of the farm total,
+                                                                 and reactivating starts a NEW crop rather than
+                                                                 reopening this one — so a mis-click cannot be
+                                                                 undone, only followed by a second mistake.
+
+                                                                 Blank figures are NAMED rather than refused: the
+                                                                 weight and count often come back from the buyer
+                                                                 a day later, so going ahead without them is
+                                                                 normal. --}}
                                                             <form action="{{ route('farm-management.tanks.toggle-status', [$farm->id, $tank->id]) }}"
-                                                                method="POST">
+                                                                method="POST"
+                                                                onsubmit="return confirmHarvest(this, {{ Illuminate\Support\Js::from($tank->tank_name) }})">
                                                                 @csrf
                                                                 <div class="row align-items-end">
                                                                     <div class="col-md-2 form-group mb-2">
@@ -1282,5 +1294,43 @@
 
             apply();
         })();
+
+        /**
+         * Confirm before a tank's crop is closed.
+         *
+         * The same question the farmer's app asks before the Inactive button,
+         * including naming the figures left blank — so whoever answers the
+         * phone and does it for a farmer is warned about exactly what the
+         * farmer would have been.
+         *
+         * Returns false to cancel the submit.
+         */
+        function confirmHarvest(form, tankName) {
+            var missing = [];
+
+            // The inputs are optional, so empty is the normal case, not an
+            // error. Named in the question rather than blocked.
+            var count = form.querySelector('[name="harvest_count"]');
+            var weight = form.querySelector('[name="harvest_quantity"]');
+
+            if (weight && !weight.value.trim()) missing.push('harvest quantity');
+            if (count && !count.value.trim()) missing.push('count');
+
+            var where = tankName ? ' in ' + tankName : '';
+
+            var message =
+                'Make this tank inactive?\n\n' +
+                'This ends the current crop' + where + '. The tank becomes ' +
+                'read-only and its feed is removed from the farm total.\n\n' +
+                'Making it active again starts a new crop — it does not ' +
+                'reopen this one.';
+
+            if (missing.length) {
+                message += '\n\nYou have not entered the ' +
+                    missing.join(' or ') + '.';
+            }
+
+            return window.confirm(message);
+        }
     </script>
 @endpush
