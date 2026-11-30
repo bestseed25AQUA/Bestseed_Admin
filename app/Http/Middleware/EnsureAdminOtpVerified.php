@@ -33,6 +33,14 @@ class EnsureAdminOtpVerified
 
     public function handle(Request $request, Closure $next): Response
     {
+        // Second factor switched off (ADMIN_OTP_ENABLED=false). Read from the
+        // same config as LoginController, so there is no state where one
+        // issues no code and the other demands one — which would lock every
+        // admin out of the panel entirely.
+        if (!config('auth.admin_otp')) {
+            return $next($request);
+        }
+
         // Not logged in at all: leave it to the `auth` middleware, which
         // knows how to remember where they were going.
         if (!Auth::check()) {

@@ -72,6 +72,14 @@ class LoginController extends Controller
             return null;
         }
 
+        // Second factor switched off (ADMIN_OTP_ENABLED=false). The password
+        // alone signs them in, exactly as a non-admin above. Nothing is left
+        // half-done: no code is written, no marker is set, and the middleware
+        // reads the same flag, so the two cannot disagree.
+        if (!config('auth.admin_otp')) {
+            return null;
+        }
+
         // Log out FIRST. Everything below can fail, and none of it may leave
         // a usable session behind.
         Auth::logout();

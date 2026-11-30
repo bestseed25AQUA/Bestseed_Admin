@@ -112,4 +112,23 @@ return [
 
     'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Admin two-factor (email OTP)
+    |--------------------------------------------------------------------------
+    |
+    | Set ADMIN_OTP_ENABLED=false in .env to let admins sign in on the password
+    | alone. Intended for when the mail account is broken and the panel would
+    | otherwise be unreachable — not as a permanent setting.
+    |
+    | Defaults to TRUE, so an environment that says nothing keeps the second
+    | factor. Turning it off is a deliberate act, recorded in one place, and
+    | turning it back on is one line.
+    |
+    | Switching it off does NOT reopen the bypass this replaced: with it off
+    | there is no OTP step to skip, so no half-authenticated session can exist.
+    |
+    */
+    'admin_otp' => env('ADMIN_OTP_ENABLED', true),
+
 ];
