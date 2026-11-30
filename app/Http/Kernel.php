@@ -64,8 +64,10 @@ class Kernel extends HttpKernel
         'signed' => \App\Http\Middleware\ValidateSignature::class,
         'throttle' => \Illuminate\Routing\Middleware\ThrottleRequests::class,
         'verified' => \Illuminate\Auth\Middleware\EnsureEmailIsVerified::class,
-        // Second factor. Commented out, this alias was the reason nothing
-        // enforced the OTP but a single Auth::logout() inside a controller.
+        // NOTE: this whole file is DEAD on Laravel 12. Nothing loads it —
+        // middleware aliases live in bootstrap/app.php, and that is the only
+        // place adding one has any effect. Left in place because deleting it
+        // is a separate change, but do not edit it expecting a result.
         'admin.otp' => \App\Http\Middleware\EnsureAdminOtpVerified::class,
         'permission' => \App\Http\Middleware\CheckPermission::class,
         'vendor.active' => \App\Http\Middleware\CheckVendorActive::class,

@@ -13,6 +13,12 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->alias([
+            // Admin second factor. Registered HERE, not in app/Http/Kernel.php
+            // — this is Laravel 12, and that file is left over from the old
+            // skeleton and never loaded. Adding the alias there looked right,
+            // changed nothing, and every admin page answered
+            // "Target class [admin.otp] does not exist".
+            'admin.otp' => \App\Http\Middleware\EnsureAdminOtpVerified::class,
             'permission' => \App\Http\Middleware\CheckPermission::class,
             'vendor.active' => \App\Http\Middleware\CheckVendorActive::class,
             'farmer.active' => \App\Http\Middleware\UpdateFarmerLastActive::class,
