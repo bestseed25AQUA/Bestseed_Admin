@@ -47,7 +47,16 @@ return [
     |
     */
 
-    'expiration' => env('SANCTUM_TOKEN_EXPIRATION', 21600), // 15 days (in minutes)
+    // 90 days, measured from LOGIN — not from last use. Sanctum has no
+    // sliding window: a farmer who opens the app every day is signed out on
+    // the same day as one who never opens it. Raised from 15 days because
+    // being thrown out fortnightly, mid-season, is not a security measure
+    // anyone was asking for.
+    //
+    // Applies to BOTH apps — farmer (`user_token`) and driver
+    // (`driver_token`) — since every token is checked against this one
+    // value, and to tokens already issued as well as new ones.
+    'expiration' => env('SANCTUM_TOKEN_EXPIRATION', 129600), // 90 days (in minutes)
 
     /*
     |--------------------------------------------------------------------------
