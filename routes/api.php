@@ -182,6 +182,11 @@ Route::prefix('farmer')->group(function () {
         //change/update tank status on click on on/off button
         Route::post('/tank/status', [FarmController::class, 'changeTankStatus'])->middleware('farm.access:tank_status');
 
+        // Remove a tank from the farmer's app. SOFT delete only — the rows
+        // stay and an admin can put the tank back. `delete` access, the same
+        // permission that removes a feed entry.
+        Route::post('/tank/delete', [FarmController::class, 'deleteTank'])->middleware('farm.access:delete');
+
         // A day's note. `create`, matching recording feed: the note is written
         // by whoever is at the tank that day, alongside what it was fed. The
         // middleware finds the farm from tank_id in the body.

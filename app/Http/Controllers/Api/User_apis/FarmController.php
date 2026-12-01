@@ -1358,6 +1358,23 @@ class FarmController extends Controller
 
             DB::commit();
 
+            // What is LEFT in the shed, alongside the raw column.
+            //
+            // `store` is the total ever put in, not the remainder: saving
+            // "5,000 kg left" against a farm with 50 kg already recorded
+            // writes 5,050, so that 5,050 − 50 still reads 5,000 everywhere.
+            // See FarmStoreService::columnForRemaining.
+            //
+            // The farm list and the feed-store endpoint both send
+            // `remaining_store` for exactly this reason. This response did
+            // not, so an app that showed the farm straight from the update
+            // reply printed 5,050 while every other screen said 5,000.
+            //
+            // Refreshed from the database first: `store` was written inside
+            // the transaction above and the in-memory model can be stale.
+            $farm->refresh();
+            $farm->remaining_store = $this->remainingStoreFor($farm);
+
             return response()->json([
                 'status' => true,
                 'message' => $addedTanks > 0
@@ -1605,6 +1622,32 @@ public function addTodaysQuantity(Request $request){
                 ], 422);
             }
 
+            // An OPEN batch with no stocking date is a pond nobody has stocked
+            // yet. There is a batch — a tank must have one or it reads as
+            // inactive — but no crop, no day 1, and nothing for a meal to
+            // belong to.
+            //
+            // Refused here rather than relying on the app to ask, because the
+            // app asks in two places and a meal saved from a third would be
+            // recorded against a crop with no beginning: its day number, its
+            // FCR and its whole report would be counted from nothing.
+            //
+            // `$farm_id_detail` is the Tank row fetched above, despite the
+            // name — its stocking_date is the TANK's, not the farm's, and the
+            // farm's is deliberately not consulted: a farm's date is the
+            // earliest of its tanks, so reading it here would let an unstocked
+            // pond borrow a neighbour's crop.
+            $tankStocked = !empty($currentBatch->stocking_date)
+                || !empty($farm_id_detail->stocking_date);
+
+            if (!$tankStocked) {
+                return response()->json([
+                    'status'  => false,
+                    'message' => 'Please enter the stocking date for this tank before recording feed.',
+                    'errors'  => ['stocking_date' => ['Stocking date is required.']],
+                ], 422);
+            }
+
             $currentBatchId = $currentBatch->id;
 
             // Refuse feed the store cannot cover.
@@ -1796,6 +1839,87 @@ public function addTodaysQuantity(Request $request){
 
 
     /**change tank status beg */
+    /**
+     * Remove a tank from the farmer's app — SOFT delete only.
+     *
+     * Nothing is destroyed. The row is marked deleted, its feed and history
+     * stay exactly where they are, and the admin panel lists it under
+     * "Deleted tanks" with a Restore button. A farmer who removes the wrong
+     * pond rings up and gets it back, rather than losing a season's records.
+     *
+     * INACTIVE ONLY. A running crop is somebody's current work: deleting it
+     * would take its feed out of the farm's totals mid-season and leave the
+     * store reading wrong. Harvest it first, then delete it.
+     *
+     * Mirrors Admin\FarmTankController::destroy so the two cannot drift —
+     * same closing of the batch, same soft delete, same activity log entry.
+     */
+    public function deleteTank(Request $request)
+    {
+        $validator = Validator::make($request->all(), [
+            'tank_id' => 'required|integer|exists:tanks,id',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'status' => false,
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        $tank = Tank::find($request->input('tank_id'));
+
+        if (!$tank) {
+            return response()->json([
+                'status'  => false,
+                'message' => 'That tank no longer exists.',
+            ], 404);
+        }
+
+        // Refused rather than silently harvested. Closing someone's crop is
+        // not a side effect of tidying up a tank list.
+        if ((int) $tank->status === 1) {
+            return response()->json([
+                'status'  => false,
+                'message' => 'This tank is active. Harvest it first, then delete it.',
+            ], 422);
+        }
+
+        try {
+            // Logged first, while the tank still has a name and a farm.
+            app(\App\Services\FarmActivityLogger::class)->tankDeleted($tank);
+
+            DB::transaction(function () use ($tank) {
+                // Belt and braces: an inactive tank should have no open batch,
+                // but one left open by an older code path would keep counting
+                // towards the farm's total after the tank had gone.
+                TankBatch::where('tank_id', $tank->id)
+                    ->whereNull('ended_at')
+                    ->update(['ended_at' => now()]);
+
+                $tank->status = 0;
+                $tank->save();
+
+                $tank->delete(); // soft — deleted_at only
+            });
+
+            return response()->json([
+                'status'  => true,
+                'message' => 'Tank deleted. Its records are kept, and support can restore it.',
+            ], 200);
+        } catch (\Exception $e) {
+            Log::error('Farmer tank delete failed', [
+                'tank_id' => $tank->id,
+                'error'   => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'status'  => false,
+                'message' => 'Could not delete the tank. Please try again.',
+            ], 500);
+        }
+    }
+
     public function changeTankStatus(Request $request)
 {
     try {
@@ -1911,6 +2035,48 @@ public function addTodaysQuantity(Request $request){
                                 $stockingDate,
                                 $usedBefore,
                                 (int) $batch->id
+                            );
+                        }
+                    }
+                } elseif (empty($open->stocking_date)) {
+                    // An OPEN batch that was never dated.
+                    //
+                    // A tank created without a stocking date still gets a
+                    // batch — it has to, or the tank reads as inactive — but
+                    // that batch has no date and no crop in it. This is that
+                    // crop finally STARTING, not a second one, so the open
+                    // batch is dated rather than a new one being opened.
+                    //
+                    // Without this the whole block was skipped: `$open` was
+                    // truthy, the code read "already running: nothing to
+                    // start", answered 200, and wrote nothing. The farmer
+                    // entered a date, saw it accepted, and was asked again
+                    // the next time they opened the tank.
+                    $stockingDate = $request->filled('stocking_date')
+                        ? Carbon::parse($request->input('stocking_date'))->toDateString()
+                        : Carbon::now()->toDateString();
+
+                    $usedBefore = (float) $request->input('feed_used_before', 0);
+
+                    $open->stocking_date    = $stockingDate;
+                    $open->feed_used_before = $usedBefore > 0 ? $usedBefore : null;
+                    $open->started_at       = $open->started_at ?: now();
+                    $open->save();
+
+                    // The tank's own date follows its current crop.
+                    $tank->stocking_date = $stockingDate;
+
+                    // Stocked before today: generate the days already gone,
+                    // exactly as a tank created with a past date does.
+                    if ($usedBefore > 0) {
+                        $farm = Farm::find($tank->farm_id);
+                        if ($farm) {
+                            app(FeedBackfillService::class)->applyForTank(
+                                $farm,
+                                (int) $tank->id,
+                                $stockingDate,
+                                $usedBefore,
+                                (int) $open->id
                             );
                         }
                     }
@@ -2061,9 +2227,10 @@ public function addTodaysQuantity(Request $request){
            //latest feed
           
           // The farm's stocking date, read once rather than per tank. Almost
-          // no tank carries its own — the date is set on the farm — so the
-          // tank's own value is only a per-tank override when present.
-          $farmStockingDate = Farm::withTrashed()->where('id', $farm_id)->value('stocking_date');
+          // The farm's own stocking date is deliberately NOT read here any
+          // more. It used to stand in for a tank that had none, which dated
+          // an unstocked pond from its neighbours — see the comment on
+          // $stockingDate below.
 
           // The DAY this list is about. Today unless `?date=` asks for another.
           //
@@ -2083,7 +2250,7 @@ public function addTodaysQuantity(Request $request){
           $forDate = $requestedDate->toDateString();
 
           // Add latest feed data
-            $Tanks = $Tanks->map(function ($Tank) use ($farmStockingDate, $forDate) {
+            $Tanks = $Tanks->map(function ($Tank) use ($forDate) {
 
             // $i=1;
 
@@ -2149,8 +2316,20 @@ public function addTodaysQuantity(Request $request){
                 // stocking day itself counts as day 1.
                 // The CURRENT batch's date first: a tank on its second crop is
                 // as old as that crop, not as old as the tank.
+                // NOT the farm's date as a fallback.
+                //
+                // That fallback dated every tank without one from the farm,
+                // which is the earliest of its tanks — so a third tank added
+                // with no date of its own silently inherited the second
+                // tank's, reported itself weeks old and drew a history back
+                // to a day it was never stocked on.
+                //
+                // A blank date is now a deliberate answer: the pond exists,
+                // nobody has stocked it yet, and the farmer will say when
+                // they do. It must read as Day 0 with no dates at all, not as
+                // a crop already running.
                 $stockingDate = optional($batch?->stocking_date)->toDateString()
-                    ?: ($Tank->stocking_date ?: $farmStockingDate);
+                    ?: $Tank->stocking_date;
 
                 // Day 1 is the stocking day. A tank stocked in the future is
                 // Day 0 — not yet started — rather than a negative count.
@@ -2964,17 +3143,22 @@ public function addTodaysQuantity(Request $request){
         // farmer who missed a day can still go back and enter it, and it sizes
         // each day's meal boxes from the day number this date produces.
         //
-        // The tank's own date wins; the farm's is the fallback for tanks
-        // created before dates were kept per tank. This used to read the
-        // farm's date only, so every tank on a farm claimed the same age no
-        // matter when it was actually stocked.
+        // The tank's own date, and NOTHING ELSE.
+        //
+        // The farm's date used to stand in when a tank had none. But a farm's
+        // date is the earliest of its tanks, so an unstocked pond inherited a
+        // neighbour's: Tank 3, never stocked, reported "17 days done" and drew
+        // a card for every day back to the day Tank 2 went in.
+        //
+        // A tank with no date has not been stocked. It gets no date, no age
+        // and no history — the farmer is asked for the date when they first
+        // try to feed it.
         $tank = Tank::find($tankId);
 
         // The CURRENT BATCH's date first — a tank on its second crop is as old
         // as that crop, not as old as the tank.
         $stockingDate = optional($batch?->stocking_date)->toDateString()
-            ?: ($tank?->stocking_date
-                ?: Farm::withTrashed()->where('id', $tank?->farm_id)->value('stocking_date'));
+            ?: $tank?->stocking_date;
 
         // Normalised to Y-m-d: a DATE column comes back as a Carbon instance
         // and would serialise with a time, which the app's DateTime.tryParse
@@ -3002,16 +3186,25 @@ public function addTodaysQuantity(Request $request){
             'ended_at'  => optional($batch?->ended_at)->toIso8601String(),
         ];
 
-        // if no data found
+        // A tank with nothing recorded yet is an EMPTY RESULT, not an error.
+        //
+        // This used to answer 404. The app only reads the body on a 2xx, so a
+        // 404 left the previous tank's history on screen: opening an unstocked
+        // Tank 3 straight after Tank 2 showed Tank 2's dates and "17 days
+        // done", because nothing had replaced them.
+        //
+        // Answered as success with an empty list, carrying the same
+        // stocking_date and batch as the normal response, so the app can draw
+        // the real empty state.
         if ($history->isEmpty()) {
             return response()->json([
-                'status'        => false,
-                'message'       => 'No record found',
+                'status'        => true,
+                'message'       => 'No feed recorded for this tank yet',
                 'stocking_date' => $stockingDate,
                 'batch'         => $batchMeta,
                 'notes'         => (object) $notes,
                 'data'          => []
-            ], 404);
+            ], 200);
         }
 
         // success response
