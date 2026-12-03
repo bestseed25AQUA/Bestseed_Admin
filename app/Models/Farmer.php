@@ -19,6 +19,9 @@ class Farmer extends Authenticatable
 
     protected $casts = [
         'last_active_at' => 'datetime',
+        // So the admin panel can format it. Without the cast it arrives as a
+        // raw string and ->format() on it is a fatal error on the page.
+        'device_updated_at' => 'datetime',
     ];
 
     public function otps()

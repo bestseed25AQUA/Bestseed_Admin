@@ -38,6 +38,10 @@
                                 {{-- <th>Status</th> --}}
                                 <th>Registered On</th>
                                 <th>Last Active</th>
+                                {{-- What they are actually running. Reported by the app on
+                                     every authenticated request, so it stays current without
+                                     anyone being asked to read it off their phone. --}}
+                                <th>App / Device</th>
                                 <th>Actions</th>
                             </tr>
                         </thead>
@@ -71,6 +75,38 @@
                                             {{ $user->last_active_at->format('d M Y, h:i A') }}
                                         @else
                                             <span class="text-muted">Never</span>
+                                        @endif
+                                    </td>
+
+                                    <td>
+                                        @if ($user->app_version || $user->device_model)
+                                            @if ($user->app_version)
+                                                <span class="badge badge-info">v{{ $user->app_version }}</span>
+                                            @endif
+                                            @if ($user->platform)
+                                                {{-- Platform only. The OS version is still recorded on
+                                                     the farmer row and can be shown again by appending
+                                                     $user->os_version here. --}}
+                                                <span class="badge {{ $user->platform === 'ios' ? 'badge-dark' : 'badge-success' }}">
+                                                    {{ $user->platform === 'ios' ? 'iOS' : 'Android' }}
+                                                </span>
+                                            @endif
+                                            @if ($user->device_model)
+                                                <small class="d-block text-muted mt-1">
+                                                    {{ trim(($user->device_manufacturer ?? '') . ' ' . $user->device_model) }}
+                                                </small>
+                                            @endif
+                                            @if ($user->device_updated_at)
+                                                {{-- When this last CHANGED, not when they were last
+                                                     seen — i.e. when they updated or switched phone. --}}
+                                                <small class="d-block text-muted" style="font-size:11px;">
+                                                    since {{ $user->device_updated_at->format('d M Y') }}
+                                                </small>
+                                            @endif
+                                        @else
+                                            {{-- Either they have not opened the app since this was
+                                                 added, or they are on a build that predates it. --}}
+                                            <span class="text-muted">Not reported</span>
                                         @endif
                                     </td>
 
