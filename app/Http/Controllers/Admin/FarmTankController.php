@@ -554,9 +554,18 @@ class FarmTankController extends Controller
     {
         $history = TankFeedHistory::where('tank_id', $tankId)->findOrFail($historyId);
 
+        // Scoped to the farm in the URL, not just found by id — the same
+        // check storeFeed makes, so one tank's feed cannot be edited through
+        // another farm's route. Needed here anyway for the day note below.
+        $tank = Tank::where('farm_id', $farmId)->findOrFail($tankId);
+
         $validator = Validator::make($request->all(), [
             'meals'         => 'required|numeric|min:0',
             'feed_quantity' => 'required|numeric|min:0',
+            // Same bounds the add form uses — `note` is free text from a
+            // browser and must be capped before it reaches the column.
+            'note'          => 'nullable|string|max:2000',
+            'note_loaded'   => 'nullable|string|max:2000',
         ]);
 
         if ($validator->fails()) {
@@ -589,6 +598,22 @@ class FarmTankController extends Controller
                 (float) $request->input('meals'),
                 (float) $request->input('feed_quantity'),
             );
+
+            // The day's note, alongside the meal — the same rule the add form
+            // uses, so the two cannot drift.
+            //
+            // Touched ONLY when it differs from what the form was showing.
+            // A day fed three times has three rows and one note between them,
+            // so saving row 2 with the box untouched must not rewrite the note
+            // written with row 1 — and clearing it deliberately must still
+            // remove it. `note_loaded` is what was on screen; comparing the
+            // two tells those two cases apart.
+            $submitted = trim((string) $request->input('note', ''));
+            $loaded    = trim((string) $request->input('note_loaded', ''));
+
+            if ($submitted !== $loaded) {
+                $this->saveDayNote($tank, $history->feed_date, $submitted);
+            }
 
             return redirect()->back()->with('success', 'Feed entry updated.');
         } catch (\Exception $e) {

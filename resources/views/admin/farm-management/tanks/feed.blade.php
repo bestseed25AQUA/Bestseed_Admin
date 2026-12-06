@@ -410,17 +410,20 @@
                                         <td>{{ \Illuminate\Support\Carbon::parse($entry->feed_date)->format('d-m-Y') }}</td>
                                         <td>{{ $entry->meals }}</td>
                                         <td>{{ number_format((float) $entry->feed_quantity, 2) }}</td>
-                                        {{-- Shown ONCE per day, on that day's first
-                                             row. The note belongs to the date, so
-                                             repeating it beside every meal would read
-                                             as several notes rather than one. --}}
+                                        {{-- Shown on EVERY row of the day.
+                                             The note belongs to the DATE, so a day fed
+                                             three times carries the same note beside
+                                             each meal — which is what the farmer's app
+                                             shows. It used to print only on the day's
+                                             first row, so the other meals read "—" as
+                                             though they had no note, and editing one of
+                                             those rows opened a note box that looked
+                                             empty against a day that had one. --}}
                                         @php
                                             $entryDay = \Carbon\Carbon::parse($entry->feed_date)->toDateString();
-                                            $firstOfDay = ($shownNoteDay ?? null) !== $entryDay;
-                                            $shownNoteDay = $entryDay;
                                         @endphp
                                         <td class="small">
-                                            @if ($firstOfDay && !empty($notes[$entryDay]))
+                                            @if (!empty($notes[$entryDay]))
                                                 <span class="text-dark">{{ $notes[$entryDay] }}</span>
                                             @else
                                                 <span class="text-muted">—</span>
@@ -463,28 +466,73 @@
                                                     method="POST">
                                                     @csrf @method('PUT')
                                                     <div class="row align-items-end">
-                                                        <div class="col-md-3 form-group mb-2">
+                                                        {{-- 2 + 2 + 5 + 3 = 12. The columns used to total 18
+                                                             (3+3+6+3+3), so Bootstrap wrapped the row and the
+                                                             Save button dropped under Meals. --}}
+                                                        <div class="col-md-2 form-group mb-2">
                                                             <label class="small mb-1">Meals</label>
                                                             <input type="number" step="0.01" min="0" name="meals"
                                                                 class="form-control form-control-sm" value="{{ $entry->meals }}" required>
                                                         </div>
-                                                        <div class="col-md-3 form-group mb-2">
+                                                        <div class="col-md-2 form-group mb-2">
                                                             <label class="small mb-1">Feed Quantity (kg)</label>
                                                             <input type="number" step="0.01" min="0" name="feed_quantity"
                                                                 class="form-control form-control-sm" value="{{ $entry->feed_quantity }}" required>
+                                                        </div>
+                                                        {{-- The day's note, editable here too.
+
+                                                             The farmer's app lets a note be written or
+                                                             corrected whenever a meal is edited; the panel
+                                                             only offered it when ADDING, so an admin taking
+                                                             the call could not fix a note already saved.
+
+                                                             It belongs to the DATE, not this meal: a day fed
+                                                             three times has three rows and one note between
+                                                             them. Editing any row edits that one note.
+
+                                                             `note_loaded` carries what was on screen, so the
+                                                             server can tell "left alone" from "deliberately
+                                                             cleared" — see FarmTankController::updateFeed. --}}
+                                                        <div class="col-md-5 form-group mb-2">
+                                                            <label class="small mb-1">
+                                                                Note for {{ $entryDay }}
+                                                                <span class="text-muted">(optional)</span>
+                                                            </label>
+                                                            <input type="hidden" name="note_loaded"
+                                                                value="{{ $notes[$entryDay] ?? '' }}">
+                                                            <input type="text" name="note" maxlength="2000"
+                                                                class="form-control form-control-sm"
+                                                                value="{{ $notes[$entryDay] ?? '' }}"
+                                                                placeholder="Water change, aerator down, medicine given…">
                                                         </div>
                                                         <div class="col-md-3 form-group mb-2">
                                                             <button type="submit" class="btn btn-sm btn-primary">
                                                                 <i class="fas fa-save mr-1"></i> Save Entry
                                                             </button>
-                                                        </div>
-                                                        <div class="col-md-3 form-group mb-2">
-                                                            <small class="text-muted">
-                                                                The date cannot be changed — delete and re-add to move an
-                                                                entry to another day.
-                                                            </small>
+                                                            {{-- Collapses the same panel the edit icon opens.
+                                                                 type="button", or it would submit the form.
+
+                                                                 Outline, not btn-secondary: this theme paints
+                                                                 that one pale grey with white text, which on
+                                                                 the panel's own grey background was all but
+                                                                 invisible. An outline keeps dark text and a
+                                                                 visible border on any background. --}}
+                                                            <button type="button" class="btn btn-sm btn-outline-dark ml-1"
+                                                                data-toggle="collapse" data-target="#editFeed{{ $entry->id }}">
+                                                                <i class="fas fa-times mr-1"></i> Close
+                                                            </button>
                                                         </div>
                                                     </div>
+
+                                                    {{-- Both hints on one line underneath. Inside the row
+                                                         they sat in columns of their own, which is what
+                                                         pushed the total past 12 — and a helper line under
+                                                         only ONE field makes align-items-end lift the other
+                                                         fields out of line with it. --}}
+                                                    <small class="form-text text-muted mt-1 mb-0">
+                                                        The note applies to the whole day — clear the box to remove it.
+                                                        The date cannot be changed: delete and re-add to move an entry.
+                                                    </small>
                                                 </form>
                                             </td>
                                         </tr>
