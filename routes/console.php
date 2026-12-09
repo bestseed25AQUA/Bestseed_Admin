@@ -41,3 +41,16 @@ Schedule::command('feed:notify-missing --slot=afternoon')
 Schedule::command('feed:notify-missing --slot=evening')
     ->dailyAt('18:00')
     ->withoutOverlapping();
+
+// Alert a farm's people when its feed store has dropped below their own limit.
+//
+// 9 AM, once a day. A feed shortage is answered by BUYING feed, so the alert
+// has to land while dealers are open and the day can still be rearranged
+// around it — not at 6 PM when nothing can be done until tomorrow.
+//
+// Only farms that are actually low are touched, and the claim row is keyed to
+// the date, so a farm that stays low is mentioned once each morning and stops
+// the day its store is topped back up above the limit.
+Schedule::command('feed:notify-low-store')
+    ->dailyAt('09:00')
+    ->withoutOverlapping();

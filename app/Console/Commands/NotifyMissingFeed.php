@@ -92,9 +92,32 @@ class NotifyMissingFeed extends Command
         $skipped = 0;
         $noToken = 0;
 
+        // What has already gone out today for this slot, as "farmId:farmerId".
+        //
+        // A real run discovers this one row at a time, by the unique index
+        // rejecting the insert. A DRY RUN never inserts, so without this it
+        // consulted nothing and listed every recipient as though none had been
+        // told — which, run after the 1 PM reminder had already gone, reported
+        // 52 sends when a real run would have made none.
+        //
+        // One query rather than one per recipient.
+        $claimed = FeedReminder::query()
+            ->whereDate('remind_date', $today->toDateString())
+            ->where('slot', $slot)
+            ->get(['farm_id', 'farmer_id'])
+            ->map(fn ($r) => $r->farm_id . ':' . $r->farmer_id)
+            ->flip();
+
         foreach ($farms as $farm) {
             foreach ($this->recipients($farm) as $farmer) {
                 if ($dryRun) {
+                    // Counted exactly as a real run would: someone already
+                    // told today is skipped, not listed as a send.
+                    if ($claimed->has($farm->id . ':' . $farmer->id)) {
+                        $skipped++;
+                        continue;
+                    }
+
                     $this->line(sprintf(
                         '[dry-run] %s (farm %d) -> %s (farmer %d)%s',
                         $farm->farm_name,
@@ -135,8 +158,9 @@ class NotifyMissingFeed extends Command
         }
 
         $this->info(($dryRun ? '[dry-run] ' : '') . sprintf(
-            'Farms with no feed today: %d. Reminders: %d. Already sent: %d. No device token: %d.',
+            'Farms with no feed today: %d. %s: %d. Already sent: %d. No device token: %d.',
             $farms->count(),
+            $dryRun ? 'Would send' : 'Reminders',
             $sent,
             $skipped,
             $noToken
