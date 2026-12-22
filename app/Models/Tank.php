@@ -22,18 +22,69 @@ class Tank extends Model
      */
     use SoftDeletes;
 
+    /**
+     * Sent with every tank, everywhere.
+     *
+     * Appended rather than added by each controller because a tank is
+     * serialised from the app's tank list, the feed screens, the admin
+     * panel and the report builder, and a label computed in four places
+     * drifts in four directions. One accessor, attached to the model.
+     */
+    protected $appends = ['display_name'];
+
     protected $fillable = [
         'tank_name',
         'farm_id',
+        'section',
         'status',
         'stocking_date',
         'meals',
         'store',
     ];
 
+    /**
+     * The letters a farm's sections can be, in order.
+     *
+     * Four is the limit the farmer is offered, and it is deliberate: past
+     * that the labels stop being something anyone says out loud, and a farm
+     * big enough to need five blocks wants a different tool.
+     */
+    public const SECTIONS = ['A', 'B', 'C', 'D'];
+
+    /**
+     * What this tank is CALLED, wherever a person sees it.
+     *
+     * On a sectioned farm "Section B Tank 3"; on an ordinary farm just
+     * "Tank 3". One method, because the app's tank list, the admin panel,
+     * the feed screens, the activity log and the PDF report all print this
+     * and must never disagree about the same pond — a report headed
+     * "Tank 3" for a farm with three of them is worse than no report.
+     *
+     * Built from `section` + `tank_name` rather than stored, so renaming a
+     * tank or moving a section never leaves a stale label behind.
+     */
+    public function getDisplayNameAttribute(): string
+    {
+        $name = trim((string) $this->tank_name) ?: 'Tank';
+
+        if (!$this->section) {
+            return $name;
+        }
+
+        return 'Section ' . $this->section . ' ' . $name;
+    }
+
     public function farm()
     {
         return $this->belongsTo(Farm::class, 'farm_id');
+    }
+
+    /** Tanks of one section, in the order they were made. */
+    public function scopeInSection($query, ?string $section)
+    {
+        return $section === null
+            ? $query->whereNull('section')
+            : $query->where('section', $section);
     }
 
     /** Every crop this tank has carried, newest first. */

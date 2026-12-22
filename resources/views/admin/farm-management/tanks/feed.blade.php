@@ -4,7 +4,7 @@
     <div class="content-wrapper">
         <div class="page-header">
             <h3 class="page-title d-flex align-items-center">
-                <i class="fas fa-utensils mr-2"></i>{{ $tank->tank_name }} — Feed Records
+                <i class="fas fa-utensils mr-2"></i>{{ $tank->display_name }} — Feed Records
             </h3>
             @permission('farm-management.view')
                 {{-- FINISHED crops only.
@@ -49,7 +49,7 @@
                     <li class="breadcrumb-item"><a href="{{ route('admin') }}"><i class="fas fa-home mr-1"></i> Dashboard</a></li>
                     <li class="breadcrumb-item"><a href="{{ route('farm-management.farms.index') }}">Farms</a></li>
                     <li class="breadcrumb-item"><a href="{{ route('farm-management.farms.show', $farm->id) }}">{{ $farm->farm_name }}</a></li>
-                    <li class="breadcrumb-item active" aria-current="page">{{ $tank->tank_name }}</li>
+                    <li class="breadcrumb-item active" aria-current="page">{{ $tank->display_name }}</li>
                 </ol>
             </nav>
         </div>
@@ -240,7 +240,7 @@
                         <h4 class="card-title">Add a feed entry</h4>
                         <div class="alert alert-warning mb-0">
                             <i class="fas fa-info-circle mr-1"></i>
-                            <strong>{{ $tank->tank_name }} is inactive</strong> — its last crop is
+                            <strong>{{ $tank->display_name }} is inactive</strong> — its last crop is
                             finished, so there is no crop to record feed against. Activate the tank
                             from the
                             <a href="{{ route('farm-management.farms.show', $farm->id) }}">farm page</a>

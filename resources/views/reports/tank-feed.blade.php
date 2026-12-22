@@ -85,7 +85,10 @@
     </style>
 </head>
 <body>
-    <h1>{{ $tank->tank_name }} — Feed Report</h1>
+    {{-- display_name, not tank_name: on a sectioned farm "Tank 3" alone is
+         ambiguous — every section has one — and a report the farmer cannot
+         match to a pond is no report at all. --}}
+    <h1>{{ $tank->display_name }} — Feed Report</h1>
     <div class="sub">
         {{ $farm->farm_name }}
         @if ($farmerName) · {{ $farmerName }} @endif

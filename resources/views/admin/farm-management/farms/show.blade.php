@@ -331,6 +331,18 @@
                                                 <label>Tank Name</label>
                                                 <input type="text" name="tank_name" class="form-control" required>
                                             </div>
+                                            @if ($farm->isSectioned())
+                                                {{-- The same choice the app makes by which section's + was
+                                                     tapped. Only shown for a farm that is actually split. --}}
+                                                <div class="col-md-2 form-group">
+                                                    <label>Section</label>
+                                                    <select name="section" class="form-control" required>
+                                                        @foreach ($farm->sectionLetters() as $letter)
+                                                            <option value="{{ $letter }}">Section {{ $letter }}</option>
+                                                        @endforeach
+                                                    </select>
+                                                </div>
+                                            @endif
                                             <div class="col-md-2 form-group">
                                                 <label>Status</label>
                                                 <select name="status" class="form-control">
@@ -419,7 +431,7 @@
                                         @foreach ($tanks as $tank)
                                             <tr>
                                                 <td>{{ $tank->id }}</td>
-                                                <td>{{ $tank->tank_name }}</td>
+                                                <td>{{ $tank->display_name }}</td>
                                                 <td>
                                                     <span class="badge bg-{{ $tank->status ? 'success' : 'secondary' }}">
                                                         {{ $tank->status ? 'Active' : 'Inactive' }}
@@ -495,6 +507,18 @@
                                                                     <input type="text" name="tank_name" class="form-control form-control-sm"
                                                                         value="{{ $tank->tank_name }}" required>
                                                                 </div>
+                                                                @if ($farm->isSectioned())
+                                                                    <div class="col-md-2 form-group mb-2">
+                                                                        <label class="small mb-1">Section</label>
+                                                                        <select name="section" class="form-control form-control-sm">
+                                                                            @foreach ($farm->sectionLetters() as $letter)
+                                                                                <option value="{{ $letter }}" @selected($tank->section === $letter)>
+                                                                                    Section {{ $letter }}
+                                                                                </option>
+                                                                            @endforeach
+                                                                        </select>
+                                                                    </div>
+                                                                @endif
                                                                 <div class="col-md-2 form-group mb-2">
                                                                     <label class="small mb-1">Status</label>
                                                                     <select name="status" class="form-control form-control-sm">
@@ -543,7 +567,7 @@
                                                                  normal. --}}
                                                             <form action="{{ route('farm-management.tanks.toggle-status', [$farm->id, $tank->id]) }}"
                                                                 method="POST"
-                                                                onsubmit="return confirmHarvest(this, {{ Illuminate\Support\Js::from($tank->tank_name) }})">
+                                                                onsubmit="return confirmHarvest(this, {{ Illuminate\Support\Js::from($tank->display_name) }})">
                                                                 @csrf
                                                                 <div class="row align-items-end">
                                                                     <div class="col-md-2 form-group mb-2">
@@ -704,7 +728,7 @@
                                             @foreach ($deletedTanks as $tank)
                                                 <tr class="table-secondary">
                                                     <td>{{ $tank->id }}</td>
-                                                    <td>{{ $tank->tank_name }}</td>
+                                                    <td>{{ $tank->display_name }}</td>
                                                     <td>
                                                         {{ $tank->stocking_date
                                                             ? \Illuminate\Support\Carbon::parse($tank->stocking_date)->format('d M Y')
@@ -1087,7 +1111,7 @@
                                                         @endif
                                                     </div>
                                                 </td>
-                                                <td>{{ $entry->tank_name ?: '—' }}</td>
+                                                <td>{{ $entry->display_tank_name ?: '—' }}</td>
                                                 <td>
                                                     <span class="badge badge-{{ $entry->action_colour }}">
                                                         {{ $entry->category_label }}

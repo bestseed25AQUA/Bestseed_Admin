@@ -53,6 +53,10 @@ class FarmActivityLogger
                 'tank_id'      => $tank?->id,
                 // Copied, not joined: tanks are hard-deleted and the entry
                 // recording the deletion has to still name what went.
+                //
+                // The bare name, not display_name: the section is put back in
+                // front on the way out, by FarmActivity::display_tank_name, so
+                // storing it here as well would read 'Section A Section A ...'.
                 'tank_name'    => $tank?->tank_name,
                 'category'     => $category,
                 'action'       => $action,
@@ -186,7 +190,7 @@ class FarmActivityLogger
             $farm->id,
             FarmActivity::CATEGORY_TANK,
             FarmActivity::ACTION_CREATED,
-            "Added {$tank->tank_name}{$when}.",
+            "Added {$tank->display_name}{$when}.",
             $tank
         );
     }
@@ -201,7 +205,7 @@ class FarmActivityLogger
             $tank->farm_id,
             FarmActivity::CATEGORY_TANK,
             FarmActivity::ACTION_UPDATED,
-            "Updated {$tank->tank_name}: " . $this->summarise($changes) . '.',
+            "Updated {$tank->display_name}: " . $this->summarise($changes) . '.',
             $tank,
             $changes
         );
@@ -217,7 +221,7 @@ class FarmActivityLogger
             $tank->farm_id,
             FarmActivity::CATEGORY_TANK,
             FarmActivity::ACTION_DELETED,
-            "Deleted {$tank->tank_name} and its feed records.",
+            "Deleted {$tank->display_name} and its feed records.",
             $tank
         );
     }
@@ -229,7 +233,7 @@ class FarmActivityLogger
             return;
         }
 
-        $sentence = "Started a new crop in {$tank->tank_name}";
+        $sentence = "Started a new crop in {$tank->display_name}";
 
         if ($stockingDate) {
             $sentence .= ', stocked ' . $this->date($stockingDate);
@@ -255,7 +259,7 @@ class FarmActivityLogger
             return;
         }
 
-        $sentence = "Harvested {$tank->tank_name}";
+        $sentence = "Harvested {$tank->display_name}";
 
         if ($harvestQuantity !== null) {
             $sentence .= ', ' . $this->kg($harvestQuantity) . ' harvested';
@@ -284,7 +288,7 @@ class FarmActivityLogger
                 'Recorded meal %s of %s for %s on %s.',
                 $this->number($meals),
                 $this->kg($quantity),
-                $tank->tank_name,
+                $tank->display_name,
                 $this->date($date)
             ),
             $tank,
@@ -304,7 +308,7 @@ class FarmActivityLogger
             FarmActivity::ACTION_UPDATED,
             sprintf(
                 'Corrected %s\'s feed on %s: %s.',
-                $tank->tank_name,
+                $tank->display_name,
                 $this->date($date),
                 $this->summarise($changes)
             ),
@@ -326,7 +330,7 @@ class FarmActivityLogger
             sprintf(
                 'Deleted a %s feed entry for %s on %s.',
                 $this->kg($quantity),
-                $tank->tank_name,
+                $tank->display_name,
                 $this->date($date)
             ),
             $tank,

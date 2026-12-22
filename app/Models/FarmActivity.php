@@ -57,6 +57,43 @@ class FarmActivity extends Model
         return $this->belongsTo(Farm::class, 'farm_id');
     }
 
+    /**
+     * The tank this entry is about, deleted ones included.
+     *
+     * withTrashed because the entry recording a deletion points at a tank that
+     * is, by then, gone from every ordinary query.
+     */
+    public function tank()
+    {
+        return $this->belongsTo(Tank::class, 'tank_id')->withTrashed();
+    }
+
+    /**
+     * The recorded tank name with its section in front: 'Section A Tank1'.
+     *
+     * The stored `tank_name` is a snapshot, so it keeps whatever the tank was
+     * called at the time; the section comes from the tank as it stands now.
+     * Taking it live rather than snapshotting it is deliberate — a farm split
+     * into sections after the fact gets its older entries labelled too, which
+     * is what someone reading the history expects to see.
+     *
+     * Eager-load `tank:id,section` alongside any list of these, or each row
+     * costs a query. Falls back to the bare snapshot when the tank row has
+     * been destroyed outright.
+     */
+    public function getDisplayTankNameAttribute(): ?string
+    {
+        $name = trim((string) $this->tank_name);
+
+        if ($name === '') {
+            return null;
+        }
+
+        $section = $this->tank?->section;
+
+        return $section ? 'Section ' . $section . ' ' . $name : $name;
+    }
+
     /** Entries from the last $days days, newest first. */
     public function scopeRecent($query, int $days)
     {

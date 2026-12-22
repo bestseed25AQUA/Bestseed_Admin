@@ -77,7 +77,7 @@ class FarmTankEditService
             FeedLimits::assertFeedUsedBefore(
                 $used,
                 'existing_tanks_meta',
-                $tank->tank_name ?: "tank #{$tank->id}"
+                $tank->display_name ?: "tank #{$tank->id}"
             );
 
             $oldDate = $tank->stocking_date

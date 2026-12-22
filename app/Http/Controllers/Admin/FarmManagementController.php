@@ -430,6 +430,7 @@ class FarmManagementController extends Controller
         $activityWindow = \App\Models\FarmActivity::ADMIN_WINDOW_DAYS;
 
         $activity = \App\Models\FarmActivity::forFarm($farm->id)
+            ->with('tank:id,section')
             ->recent($activityWindow)
             ->when(
                 request()->filled('activity_category'),
@@ -503,7 +504,22 @@ class FarmManagementController extends Controller
                     ->columnForRemaining($farm, (float) $fields['store']);
             }
 
+            // Splitting a farm for the first time puts everything it already
+            // holds into Section A, so no tank is left in a section the farm
+            // does not admit to — where it would sit in the database but on
+            // no screen. Done BEFORE the update so the check reads the OLD
+            // value. Same rule as the app's: see FarmController::applySectionChange.
+            $splitting = !$farm->isSectioned()
+                && (int) ($fields['sections_count'] ?? 0) >= 2;
+
             $farm->update($fields);
+
+            if ($splitting) {
+                Tank::withTrashed()
+                    ->where('farm_id', $farm->id)
+                    ->whereNull('section')
+                    ->update(['section' => Tank::SECTIONS[0]]);
+            }
 
             $this->saveImages($request, $farm);
 
@@ -919,6 +935,10 @@ class FarmManagementController extends Controller
             'farmer_id'      => 'required|integer|exists:farmers,id',
             'stocking_date'  => 'nullable|date',
             'no_of_tanks'    => 'nullable|integer|min:0',
+            // How many sections the farm is divided into. Blank is an
+            // ordinary farm, which is what every farm was before this and
+            // what most still are.
+            'sections_count' => 'nullable|integer|min:2|max:4',
             // Per-tank stocking dates and prior feed, as JSON — the same shape
             // the app posts. See createTanksFromMeta().
             'tanks_meta'     => 'nullable|string',

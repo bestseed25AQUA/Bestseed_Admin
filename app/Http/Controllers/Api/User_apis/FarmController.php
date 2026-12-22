@@ -454,21 +454,47 @@ class FarmController extends Controller
         // The highest number already in use, not the row count: a farm that
         // has had a tank deleted would otherwise reuse a name still sitting in
         // its feed history.
-        $highest = 0;
-        foreach (Tank::where('farm_id', $farm->id)->pluck('tank_name') as $name) {
-            if (preg_match('/(\d+)\s*$/', (string) $name, $m)) {
-                $highest = max($highest, (int) $m[1]);
+        // Worked out PER SECTION, because tank numbers restart in each one.
+        // Appending to Section B of a farm whose Section A already holds five
+        // tanks must give "Tank 1", not "Tank 6" — a single farm-wide counter
+        // numbered Section B's first pond after Section A's last and left the
+        // farmer with a Section B that starts at 6.
+        //
+        // An ordinary farm has one bucket keyed '' and behaves exactly as it
+        // did: the highest number in use, never a name already in the feed
+        // history of a deleted tank.
+        $highestIn = [];
+
+        foreach (Tank::withTrashed()->where('farm_id', $farm->id)->get(['tank_name', 'section']) as $existing) {
+            $key = $existing->section ?? '';
+            $highestIn[$key] = $highestIn[$key] ?? 0;
+
+            if (preg_match('/(\d+)\s*$/', (string) $existing->tank_name, $m)) {
+                $highestIn[$key] = max($highestIn[$key], (int) $m[1]);
             }
         }
 
-        $highest = max($highest, (int) Tank::where('farm_id', $farm->id)->count());
+        // Floor each section at its own live tank count, so a section whose
+        // names were edited by hand still cannot collide.
+        foreach (Tank::where('farm_id', $farm->id)->get(['section']) as $existing) {
+            $key = $existing->section ?? '';
+            $counts[$key] = ($counts[$key] ?? 0) + 1;
+        }
+        foreach (($counts ?? []) as $key => $n) {
+            $highestIn[$key] = max($highestIn[$key] ?? 0, $n);
+        }
 
         $backfill = app(FeedBackfillService::class);
         $created  = 0;
 
         foreach ($meta as $row) {
+            $section = $row['section'] ?? null;
+            $key     = $section ?? '';
+            $highestIn[$key] = ($highestIn[$key] ?? 0) + 1;
+
             $tank = new Tank();
-            $tank->tank_name = 'Tank' . (++$highest);
+            $tank->tank_name = 'Tank' . $highestIn[$key];
+            $tank->section = $section;
             $tank->farm_id = $farm->id;
             $tank->total_feed_used = 0;
             $tank->status = 1;
@@ -560,15 +586,135 @@ class FarmController extends Controller
 
             $used = (float) ($row['feed_used_before'] ?? 0);
 
+            // Which section this tank stands in, when the farm has any.
+            //
+            // Whitelisted against the four known letters rather than taken as
+            // sent: this ends up in a label the farmer reads and in a CHAR(1)
+            // column, and an app posting 'Z' — or an empty string, which is
+            // not the same as "no section" — would store a section that no
+            // part of the UI can show.
+            $section = strtoupper(trim((string) ($row['section'] ?? '')));
+            $section = in_array($section, Tank::SECTIONS, true) ? $section : null;
+
             $meta[] = [
                 'stocking_date'    => $date,
                 'feed_used_before' => $used > 0 ? $used : 0.0,
+                'section'          => $section,
             ];
         }
 
         return $meta;
     }
 
+
+    /**
+     * Apply an edit's section choice to a farm that already exists.
+     *
+     * Three rules, and they are all about not destroying anything:
+     *
+     *  - **Absent means leave it alone.** An older app build posts no
+     *    `sections_count` at all. Reading that as "single" would quietly
+     *    un-section a farm whenever somebody on an old build edited its name.
+     *
+     *  - **Splitting a plain farm puts its existing tanks in Section A.**
+     *    They keep their names and numbers — Tank1..Tank5 become Section A
+     *    Tank1..Tank5 — so no feed history, report or batch is disturbed.
+     *    Sections B upward start empty and are filled by the same edit's new
+     *    tanks.
+     *
+     *  - **The count never goes DOWN.** Dropping from 3 sections to 2 would
+     *    strand every tank in Section C: still in the database, inside no
+     *    section the farm admits to, and so on no screen. A farmer who wants
+     *    that has to move or delete those tanks first, which is a different
+     *    job from editing a farm.
+     *
+     * @param array<int, array{section: ?string}> $newTanks
+     */
+    private function applySectionChange(Request $request, Farm $farm, array $newTanks): void
+    {
+        if (!$request->has('sections_count') || $request->input('sections_count') === null) {
+            return;
+        }
+
+        $asked = (int) $request->input('sections_count');
+
+        // Never below what the farm already has, and never below a letter the
+        // incoming tanks actually use.
+        $wanted = max($asked, (int) ($farm->sections_count ?? 0));
+
+        foreach ($newTanks as $row) {
+            $index = array_search($row['section'] ?? null, Tank::SECTIONS, true);
+            if ($index !== false) {
+                $wanted = max($wanted, $index + 1);
+            }
+        }
+
+        $wanted = min($wanted, count(Tank::SECTIONS));
+
+        if ($wanted < 2 || $wanted === (int) ($farm->sections_count ?? 0)) {
+            return;
+        }
+
+        // First time this farm is split: everything it already holds is
+        // Section A. withTrashed so a restored tank doesn't come back
+        // section-less into a farm that now has sections.
+        if (!$farm->isSectioned()) {
+            Tank::withTrashed()
+                ->where('farm_id', $farm->id)
+                ->whereNull('section')
+                ->update(['section' => Tank::SECTIONS[0]]);
+        }
+
+        $farm->sections_count = $wanted;
+        $farm->save();
+    }
+
+    /**
+     * How many sections this farm has, or NULL for an ordinary farm.
+     *
+     * Takes the farmer's choice from the request, but RECONCILES it against
+     * the letters the tanks actually carry and keeps whichever is larger.
+     *
+     * The two can disagree. A farm saved as "2 sections" whose payload holds
+     * a tank lettered C — a stale form, a retried request, a client bug —
+     * would store a tank in a section the farm says does not exist: it would
+     * vanish from a list built from `sectionLetters()` and the farmer would
+     * be left looking for a pond that is in the database but on no screen.
+     * Taking the larger means every tank is always inside the farm's range.
+     *
+     * NULL when nothing asked for sections and no tank carries one, so an
+     * ordinary farm — and every farm made by an older app — stays exactly as
+     * it was.
+     *
+     * @param array<int, array{section: ?string}> $tanksMeta
+     */
+    private function sectionsCountFrom(Request $request, array $tanksMeta): ?int
+    {
+        $asked = $request->input('sections_count');
+        $asked = is_numeric($asked) ? (int) $asked : 0;
+
+        // Highest letter any tank actually uses: 'C' -> 3.
+        $used = 0;
+        foreach ($tanksMeta as $row) {
+            $letter = $row['section'] ?? null;
+            if ($letter === null) {
+                continue;
+            }
+            $index = array_search($letter, Tank::SECTIONS, true);
+            if ($index !== false) {
+                $used = max($used, $index + 1);
+            }
+        }
+
+        $count = max($asked, $used);
+
+        // 1 is not a sectioned farm, it is an ordinary one.
+        if ($count < 2) {
+            return null;
+        }
+
+        return min($count, count(Tank::SECTIONS));
+    }
 
     /** A manager/partner row sitting on one of the caller's farms, or abort. */
     private function ownedTeamMember(Request $request, $memberId): Manager
@@ -792,9 +938,14 @@ class FarmController extends Controller
                     'stocking_date' => 'nullable|date',
                     'tanks' => 'required|integer|min:1',
                     // Per-tank stocking dates and prior feed, as a JSON array
-                    // of {stocking_date, feed_used_before}. Validated after
-                    // decoding, in tanksMetaFrom().
+                    // of {stocking_date, feed_used_before, section}. Validated
+                    // after decoding, in tanksMetaFrom().
                     'tanks_meta' => 'nullable|string',
+                    // How many sections the farm is split into. Absent or
+                    // null is an ordinary farm — the default, and what every
+                    // older client posts. Only 2-4 are offered: see
+                    // Tank::SECTIONS.
+                    'sections_count' => 'nullable|integer|min:2|max:4',
                     // Optional: a farmer setting a farm up before any feed has
                     // been delivered has no stock figure to give yet. The
                     // column is already nullable, and they can fill it in
@@ -911,6 +1062,11 @@ class FarmController extends Controller
                     'farmer_id' => $request->user()->id,
                     'stocking_date' => $farmStockingDate,
                     'no_of_tanks' => $request->input('tanks'),
+                    // NULL unless the farmer chose to split the farm up.
+                    // Normalised through the same guard the tanks use, so a
+                    // farm can never claim 3 sections while its tanks only
+                    // carry two letters.
+                    'sections_count' => $this->sectionsCountFrom($request, $tanksMeta),
                     // Blank means "not known yet", stored as NULL rather than
                     // the empty string the form posts. `store` is a string
                     // column, so "" would survive and then read back as 0 in
@@ -939,9 +1095,22 @@ class FarmController extends Controller
                     // one day, and the old code left tanks.stocking_date NULL
                     // and dated the whole farm from a single field.
                     $tankIds = [];
+
+                    // Tank numbers restart in every section, because that is
+                    // how the farmer counts them: walking into Section B they
+                    // see tanks 1, 2, 3 — not 6, 7, 8. On an ordinary farm
+                    // there is one bucket keyed by '' and the numbering runs
+                    // straight through exactly as it always did.
+                    $perSection = [];
+
                     foreach ($tanksMeta as $i => $row) {
+                        $section = $row['section'] ?? null;
+                        $key     = $section ?? '';
+                        $perSection[$key] = ($perSection[$key] ?? 0) + 1;
+
                         $tank = new Tank();
-                        $tank->tank_name = 'Tank' . ($i + 1);
+                        $tank->tank_name = 'Tank' . $perSection[$key];
+                        $tank->section = $section;
                         $tank->farm_id = $farm->id;
                         $tank->total_feed_used = 0; //initially at time of create farm
                         $tank->status = 1;
@@ -1106,6 +1275,13 @@ class FarmController extends Controller
             // {stocking_date, feed_used_before}. Decoded and validated in
             // tanksMetaFrom(); a multipart form cannot carry nested arrays.
             'new_tanks_meta' => 'nullable|string',
+            // How many sections the farm should have from now on.
+            //
+            // ABSENT means "don't touch it" — not "make it single". Older app
+            // builds don't send this field at all, and treating a missing one
+            // as 1 would strip the sections off a farm every time somebody on
+            // an old build renamed it.
+            'sections_count' => 'nullable|integer|min:2|max:4',
             // JSON array of the stored image urls to keep; see the merge below.
             'kept_images'    => 'nullable|string',
             // Corrections to tanks the farm already has, as a JSON array of
@@ -1197,6 +1373,11 @@ class FarmController extends Controller
                     ], 403);
                 }
             }
+
+            // Sections BEFORE the new tanks are added, so a farm being split
+            // for the first time already has its existing ponds in Section A
+            // when appendTanks works out what to number the new ones.
+            $this->applySectionChange($request, $farm, $newTanks);
 
             $addedTanks = $this->appendTanks($farm, $newTanks);
 
@@ -2135,7 +2316,15 @@ public function addTodaysQuantity(Request $request){
           // dd('tank list of farm');
           //dd($farm_id); 
 
-           $Tanks = Tank::where('farm_id',$farm_id)->get(); // show all tanks of a farm
+           $Tanks = Tank::where('farm_id',$farm_id)
+               // Section order, then age. A sectioned farm is drawn as
+               // "Section A" then "Section B", and the app groups
+               // consecutive runs — so the rows must arrive already in that
+               // order or one section would appear twice with a gap. NULL
+               // sorts first, leaving an ordinary farm's order untouched.
+               ->orderByRaw('section IS NOT NULL, section ASC')
+               ->orderBy('id')
+               ->get(); // show all tanks of a farm
            //dd($Tanks);
 
            //latest feed
@@ -2173,7 +2362,15 @@ public function addTodaysQuantity(Request $request){
           // dd('tank list of farm');
           //dd($farm_id); 
 
-           $Tanks = Tank::where('farm_id',$farm_id)->get(); // show all tanks of a farm
+           $Tanks = Tank::where('farm_id',$farm_id)
+               // Section order, then age. A sectioned farm is drawn as
+               // "Section A" then "Section B", and the app groups
+               // consecutive runs — so the rows must arrive already in that
+               // order or one section would appear twice with a gap. NULL
+               // sorts first, leaving an ordinary farm's order untouched.
+               ->orderByRaw('section IS NOT NULL, section ASC')
+               ->orderBy('id')
+               ->get(); // show all tanks of a farm
            //dd($Tanks);
 
            //latest feed
@@ -2221,7 +2418,15 @@ public function addTodaysQuantity(Request $request){
           // dd('tank list of farm');
           //dd($farm_id); 
 
-           $Tanks = Tank::where('farm_id',$farm_id)->get(); // show all tanks of a farm
+           $Tanks = Tank::where('farm_id',$farm_id)
+               // Section order, then age. A sectioned farm is drawn as
+               // "Section A" then "Section B", and the app groups
+               // consecutive runs — so the rows must arrive already in that
+               // order or one section would appear twice with a gap. NULL
+               // sorts first, leaving an ordinary farm's order untouched.
+               ->orderByRaw('section IS NOT NULL, section ASC')
+               ->orderBy('id')
+               ->get(); // show all tanks of a farm
            //dd($Tanks);
 
            //latest feed
@@ -2470,7 +2675,10 @@ public function addTodaysQuantity(Request $request){
 
         $fileName = sprintf(
             'feed_report_%s_%s.pdf',
-            Str::slug($tank->tank_name ?: 'tank'),
+            // Filename follows the heading, so a farmer who downloads a tank
+            // from each section doesn't end up with three files called
+            // "tank-3.pdf" overwriting one another in the Downloads folder.
+            Str::slug($tank->display_name ?: 'tank'),
             now()->format('Y_m_d_His')
         );
 

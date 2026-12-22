@@ -43,6 +43,26 @@
     </div>
 
     <div class="col-md-4 form-group">
+        <label for="sections_count">Farm Layout</label>
+        @php $currentSections = (int) old('sections_count', $farm->sections_count ?? 0); @endphp
+        <select class="form-control" id="sections_count" name="sections_count">
+            <option value="" {{ $currentSections < 2 ? 'selected' : '' }}>Single Section</option>
+            @foreach ([2, 3, 4] as $n)
+                <option value="{{ $n }}" {{ $currentSections === $n ? 'selected' : '' }}>
+                    {{ $n }} Sections
+                </option>
+            @endforeach
+        </select>
+        <small class="text-muted">
+            {{-- Said plainly, because it cannot be undone from this form:
+                 dropping the count would strand the tanks in the sections
+                 being removed. --}}
+            Splitting a farm moves its existing tanks into Section A. The number
+            of sections can be raised later, but not lowered.
+        </small>
+    </div>
+
+    <div class="col-md-4 form-group">
         <label for="no_of_tanks">Number of Tanks</label>
         <input type="number" min="0" class="form-control" id="no_of_tanks" name="no_of_tanks"
             placeholder="e.g. 6"
@@ -90,7 +110,7 @@
                     <div class="row existing-tank-row" data-id="{{ $t->id }}">
                         <div class="col-md-6 form-group mb-2">
                             <label class="mb-1 small text-muted">
-                                <strong>{{ $t->tank_name }}</strong> stocking date
+                                <strong>{{ $t->display_name }}</strong> stocking date
                             </label>
                             <input type="date" class="form-control ex-tank-date"
                                    value="{{ $tDate }}" max="{{ now()->toDateString() }}">

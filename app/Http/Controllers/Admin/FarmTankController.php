@@ -59,6 +59,11 @@ class FarmTankController extends Controller
             // Not a tank column — it seeds the batch below.
             unset($validated['feed_used_before']);
 
+            // A sectioned farm cannot gain a tank that belongs to no section:
+            // it would sit outside every section card in the app and read as
+            // a tank with no home. An ordinary farm forces it the other way.
+            $validated['section'] = $this->sectionFor($farm, $request->input('section'));
+
             $tank = Tank::create(array_merge($validated, [
                 'farm_id'       => $farm->id,
                 // Today unless the admin chose otherwise, matching the app.
@@ -225,7 +230,7 @@ class FarmTankController extends Controller
                 (int) $farmId,
                 \App\Models\FarmActivity::CATEGORY_TANK,
                 \App\Models\FarmActivity::ACTION_UPDATED,
-                "Restored {$tank->tank_name}. It is inactive until a crop is started.",
+                "Restored {$tank->display_name}. It is inactive until a crop is started.",
                 $tank
             );
 
@@ -492,7 +497,7 @@ class FarmTankController extends Controller
         if (!TankBatch::openFor((int) $tank->id)) {
             return redirect()->back()->withInput()->with(
                 'error',
-                $tank->tank_name . ' is inactive, so there is no crop to record feed against. '
+                $tank->display_name . ' is inactive, so there is no crop to record feed against. '
                 . 'Activate the tank to start a new crop first.'
             );
         }
@@ -696,7 +701,7 @@ class FarmTankController extends Controller
         $fileName = sprintf(
             '%s_%s_batch%s_feed_%s.pdf',
             \Illuminate\Support\Str::slug($farm->farm_name ?: 'farm'),
-            \Illuminate\Support\Str::slug($tank->tank_name ?: 'tank'),
+            \Illuminate\Support\Str::slug($tank->display_name ?: 'tank'),
             $batch->batch_no,
             now()->format('Y_m_d')
         );
@@ -714,7 +719,7 @@ class FarmTankController extends Controller
         return $pdf->download(sprintf(
                 '%s_%s_batch%s_feed_%s.pdf',
                 \Illuminate\Support\Str::slug($farm->farm_name ?: 'farm'),
-                \Illuminate\Support\Str::slug($tank->tank_name ?: 'tank'),
+                \Illuminate\Support\Str::slug($tank->display_name ?: 'tank'),
                 $batch->batch_no,
                 now()->format('Y_m_d')
             ));
@@ -760,7 +765,7 @@ class FarmTankController extends Controller
         $fileName = sprintf(
             '%s_%s_batch%s_feed_%s.pdf',
             \Illuminate\Support\Str::slug($farm->farm_name ?: 'farm'),
-            \Illuminate\Support\Str::slug($tank->tank_name ?: 'tank'),
+            \Illuminate\Support\Str::slug($tank->display_name ?: 'tank'),
             $batch->batch_no,
             now()->format('Y_m_d_His')
         );
@@ -785,7 +790,7 @@ class FarmTankController extends Controller
             'text'   => sprintf(
                 'Feed report for %s — %s (crop #%s): ',
                 $farm->farm_name ?: 'farm',
-                $tank->tank_name ?: 'tank',
+                $tank->display_name ?: 'tank',
                 $batch->batch_no
             ),
         ]);
@@ -798,12 +803,36 @@ class FarmTankController extends Controller
      * the one the panel enforces — the same crop entered from either side has
      * to be accepted or refused identically.
      */
+    /**
+     * The section a tank being added belongs to.
+     *
+     * Falls back to the farm's FIRST section rather than null when the asked
+     * for letter is not one this farm has — a tank with no section on a
+     * sectioned farm is the one state the app cannot show properly.
+     */
+    private function sectionFor(Farm $farm, $asked): ?string
+    {
+        if (!$farm->isSectioned()) {
+            return null;
+        }
+
+        $letters = $farm->sectionLetters();
+        $asked   = strtoupper(trim((string) $asked));
+
+        return in_array($asked, $letters, true) ? $asked : $letters[0];
+    }
+
     private function tankRules(?Farm $farm = null): array
     {
         $licence = app(\App\Services\FarmLicenceService::class);
 
         return [
             'tank_name'     => 'required|string|max:255',
+            // Which block of the farm the tank sits in. Only posted by a
+            // sectioned farm's forms, and checked against that farm's own
+            // letters in sectionFor() — the rule here only keeps a stray
+            // value out of the column.
+            'section'       => 'nullable|in:' . implode(',', Tank::SECTIONS),
             'status'        => 'required|in:0,1',
             'stocking_date' => $farm
                 ? $licence->stockingDateRules($farm)

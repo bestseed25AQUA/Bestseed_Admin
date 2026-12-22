@@ -16,12 +16,18 @@ class Farm extends Model
         'status',
         'stocking_date',
         'no_of_tanks',
+        'sections_count',
         'store',
         'low_feed_limit',
     ];
 
     protected $casts = [
         'status' => 'integer',
+
+        // NULL for an ordinary farm, 2-4 for one split into sections.
+        // Cast so `$farm->sections_count > 1` is an integer test and not a
+        // string one — "2" > 1 is true in PHP, but so is "abc" > 1.
+        'sections_count' => 'integer',
 
         // Licensing — see [FarmLicenceService]. `free_until` is cast so a
         // comparison against it is a date comparison rather than a string one.
@@ -30,6 +36,27 @@ class Farm extends Model
         'legacy_free'    => 'boolean',
         'took_free_slot' => 'boolean',
     ];
+
+    /**
+     * True when this farm is divided into sections rather than one flat list
+     * of tanks. The single question every screen asks before deciding whether
+     * to show section headings.
+     */
+    public function isSectioned(): bool
+    {
+        return ($this->sections_count ?? 0) > 1;
+    }
+
+    /**
+     * The section letters this farm uses — ['A','B'] for a two-section farm,
+     * and an empty list for an ordinary one.
+     */
+    public function sectionLetters(): array
+    {
+        return $this->isSectioned()
+            ? array_slice(Tank::SECTIONS, 0, $this->sections_count)
+            : [];
+    }
 
     /** Farms an owner or grantee is allowed to open in the app. */
     public function scopeActive($query)

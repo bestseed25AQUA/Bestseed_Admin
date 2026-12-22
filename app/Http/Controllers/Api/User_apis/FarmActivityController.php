@@ -74,7 +74,9 @@ class FarmActivityController extends Controller
             $query->where('tank_id', (int) $request->input('tank_id'));
         }
 
-        $entries = $query->limit(500)->get();
+        // tank:id,section feeds display_tank_name — without it each of the
+        // 500 rows would fetch its own tank.
+        $entries = $query->with('tank:id,section')->limit(500)->get();
 
         return response()->json([
             'status' => true,
@@ -92,7 +94,7 @@ class FarmActivityController extends Controller
                     'action'         => $entry->action,
                     'description'    => $entry->description,
                     'tank_id'        => $entry->tank_id,
-                    'tank_name'      => $entry->tank_name,
+                    'tank_name'      => $entry->display_tank_name,
                     'actor_name'     => $entry->actor_name,
                     'actor_mobile'   => $entry->actor_mobile,
                     'actor_role'     => $entry->actor_role,
