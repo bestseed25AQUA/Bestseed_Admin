@@ -686,6 +686,48 @@ class FarmManagementController extends Controller
      * the app for its owner and for every manager and partner, because
      * Farm::scopeAccessibleBy() only returns active farms.
      */
+    /**
+     * Add a section to this farm, or drop its last one.
+     *
+     * The same two actions the owner has in the app, by the same rules — see
+     * [\App\Services\FarmSectionService]. In the app they are the owner's
+     * alone; here the farm-management.update permission stands in for that,
+     * because an admin acts on the owner's behalf.
+     */
+    public function addSection($id)
+    {
+        return $this->sectionChange($id, fn (Farm $farm) => app(\App\Services\FarmSectionService::class)->add($farm));
+    }
+
+    public function removeSection($id)
+    {
+        $letter = request('section');
+
+        return $this->sectionChange(
+            $id,
+            fn (Farm $farm) => app(\App\Services\FarmSectionService::class)
+                ->remove($farm, $letter === null ? null : (string) $letter)
+        );
+    }
+
+    private function sectionChange($id, callable $change)
+    {
+        $farm = Farm::withTrashed()->findOrFail($id);
+
+        try {
+            $result = $change($farm);
+
+            return redirect()->back()->with(
+                $result['ok'] ? 'success' : 'error',
+                $result['message']
+            );
+        } catch (\Exception $e) {
+            Log::error('Admin farm section change failed', ['farm_id' => $id, 'error' => $e->getMessage()]);
+
+            return redirect()->back()->with('error', 'Could not change the sections: ' . $e->getMessage());
+        }
+    }
+
     public function toggleStatus($id)
     {
         $farm = Farm::withTrashed()->findOrFail($id);

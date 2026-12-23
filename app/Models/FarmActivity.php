@@ -69,7 +69,7 @@ class FarmActivity extends Model
     }
 
     /**
-     * The recorded tank name with its section in front: 'Section A Tank1'.
+     * The recorded tank name with its section in it: 'Tank-A1'.
      *
      * The stored `tank_name` is a snapshot, so it keeps whatever the tank was
      * called at the time; the section comes from the tank as it stands now.
@@ -89,9 +89,9 @@ class FarmActivity extends Model
             return null;
         }
 
-        $section = $this->tank?->section;
-
-        return $section ? 'Section ' . $section . ' ' . $name : $name;
+        // Composed by Tank so the log spells a pond exactly as every other
+        // screen does.
+        return Tank::label($name, $this->tank?->section);
     }
 
     /** Entries from the last $days days, newest first. */

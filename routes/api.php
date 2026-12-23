@@ -157,6 +157,13 @@ Route::prefix('farmer')->group(function () {
         Route::get('/farm-lists', [FarmController::class, 'index']);
         Route::post('farms/{id}', [FarmController::class, 'update'])->middleware('farm.access:edit'); // edit farm
 
+        // Sections: add one, or drop the last empty one. Behind farm.access
+        // so a stranger cannot reach them at all; the controller then narrows
+        // it further to the OWNER, because this is the shape of the farm
+        // rather than a day's work on it.
+        Route::post('farms/{id}/sections/add', [FarmController::class, 'addSection'])->middleware('farm.access:edit');
+        Route::post('farms/{id}/sections/remove', [FarmController::class, 'removeSection'])->middleware('farm.access:edit');
+
         //delete farm
         Route::get('/farm/delete/{id}', [FarmController::class, 'deleteFarm'])->middleware('farm.access:delete');
 

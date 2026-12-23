@@ -317,6 +317,53 @@
 
                     {{-- ------------------------------------------------------ Tanks --}}
                     <div class="tab-pane fade" id="tab-tanks">
+                        {{-- Sections: the same two actions the owner has in the app.
+                             Only the LAST section can go, and only while it is empty —
+                             see FarmSectionService for why. --}}
+                        @permission('farm-management.update')
+                            <div class="mb-3">
+                                <span class="text-muted small mr-2">
+                                    Layout:
+                                    @if ($farm->isSectioned())
+                                        {{ $farm->sections_count }} sections
+                                        ({{ implode(', ', $farm->sectionLetters()) }})
+                                    @else
+                                        single section
+                                    @endif
+                                </span>
+
+                                @if (($farm->sections_count ?? 0) < 4)
+                                    <form action="{{ route('farm-management.farms.sections.add', $farm->id) }}"
+                                        method="POST" class="d-inline">
+                                        @csrf
+                                        <button type="submit" class="btn btn-sm btn-outline-primary">
+                                            <i class="fas fa-plus mr-1"></i>
+                                            Add Section
+                                            {{ \App\Models\Tank::SECTIONS[max((int) ($farm->sections_count ?? 0), 1)] }}
+                                        </button>
+                                    </form>
+                                @endif
+
+                                @foreach ($farm->sectionLetters() as $letter)
+                                    @php
+                                        $inSection = $tanks->where('section', $letter);
+                                        $blocking  = $inSection->reject(fn ($t) => $t->isRemovable());
+                                    @endphp
+                                    <form action="{{ route('farm-management.farms.sections.remove', $farm->id) }}"
+                                        method="POST" class="d-inline confirm-form">
+                                        @csrf
+                                        <input type="hidden" name="section" value="{{ $letter }}">
+                                        <button type="button" class="btn btn-sm btn-outline-danger confirm-btn"
+                                            data-confirm="@if ($blocking->isNotEmpty())Section {{ $letter }} still has a crop running in {{ $blocking->take(3)->map->display_name->implode(', ') }}. The server will refuse this until those are harvested.@else{{ $inSection->count() }} tank(s) are deleted with it — their feed records are kept and can be restored. @if (($farm->sections_count ?? 0) === 2)The farm goes back to one list of tanks and their names lose the section letter.@else The sections after it move up.@endif @endif">
+                                            <i class="fas fa-times mr-1"></i>
+                                            Remove {{ $letter }}
+                                            <span class="badge badge-light ml-1">{{ $inSection->count() }}</span>
+                                        </button>
+                                    </form>
+                                @endforeach
+                            </div>
+                        @endpermission
+
                         @permission('farm-management.create')
                             <button class="btn btn-sm btn-primary mb-3" data-toggle="collapse" data-target="#addTank">
                                 <i class="fas fa-plus mr-1"></i> Add Tank

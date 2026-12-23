@@ -234,6 +234,10 @@ Route::group(['middleware' => ['auth', 'admin.otp', \App\Http\Middleware\IsAdmin
     Route::delete('admin/farm-management/farms/{farm}', [FarmManagementController::class, 'destroy'])->name('farm-management.farms.destroy');
     Route::post('admin/farm-management/farms/{farm}/toggle-status', [FarmManagementController::class, 'toggleStatus'])->name('farm-management.farms.toggle-status');
 
+    // Sections: one more block of ponds, or drop the last empty one.
+    Route::post('admin/farm-management/farms/{farm}/sections/add', [FarmManagementController::class, 'addSection'])->name('farm-management.farms.sections.add');
+    Route::post('admin/farm-management/farms/{farm}/sections/remove', [FarmManagementController::class, 'removeSection'])->name('farm-management.farms.sections.remove');
+
     // Point a package at one farm — what un-locks a farm whose cover lapsed.
     Route::post('admin/farm-management/farms/{farm}/cover', [FarmManagementController::class, 'cover'])->name('farm-management.farms.cover');
     Route::post('admin/farm-management/farms/{farm}/restore', [FarmManagementController::class, 'restore'])->name('farm-management.farms.restore');

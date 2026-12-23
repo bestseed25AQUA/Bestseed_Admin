@@ -21,12 +21,14 @@ use Carbon\Carbon;
 use App\Models\User;
 use App\Models\Manager;
 use App\Models\PushNotification;
+use App\Models\FarmActivity;
 use Illuminate\Support\Facades\Log;
 use App\Models\FarmImage;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\StreamedResponse; //added for tank feed report csv
 use Illuminate\Support\Facades\Storage; //added for tank csv api
 use App\Services\FarmAccessService;
+use App\Services\FarmSectionService;
 use App\Services\FarmActivityLogger;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Validation\Rule;
@@ -1581,6 +1583,70 @@ class FarmController extends Controller
     /**update form end */
 
     /** delete farm soft delete beg */
+    /**
+     * POST /api/farmer/farms/{id}/sections/add
+     *
+     * One more block of ponds. 'A, B' becomes 'A, B, C', empty, ready for the
+     * + on its card.
+     *
+     * OWNER ONLY, like every other decision about the shape of the farm. A
+     * partner records what happens on the farm; they do not redraw it.
+     */
+    public function addSection(Request $request, $id)
+    {
+        return $this->sectionChange($request, $id, fn (Farm $farm) => app(FarmSectionService::class)->add($farm));
+    }
+
+    /**
+     * POST /api/farmer/farms/{id}/sections/remove
+     *
+     * `section=C` drops that one; without it, the last. See
+     * [FarmSectionService] for which sections can go and what happens to the
+     * tanks in them.
+     */
+    public function removeSection(Request $request, $id)
+    {
+        $letter = $request->input('section');
+
+        return $this->sectionChange(
+            $request,
+            $id,
+            fn (Farm $farm) => app(FarmSectionService::class)->remove($farm, $letter === null ? null : (string) $letter)
+        );
+    }
+
+    /**
+     * Find the farm, check it is the owner asking, run the change.
+     *
+     * The permission is already resolved by the farm.access middleware; this
+     * only tightens it from "may edit" to "owns it".
+     */
+    private function sectionChange(Request $request, $id, callable $change)
+    {
+        $farm = Farm::find($id);
+
+        if (!$farm) {
+            return response()->json(['status' => false, 'message' => 'Farm not found'], 404);
+        }
+
+        $permission = $request->attributes->get('farm_permission');
+
+        if ($permission && !$permission->isOwner()) {
+            return response()->json([
+                'status'  => false,
+                'message' => 'Only the farm owner can add or remove sections.',
+            ], 403);
+        }
+
+        $result = $change($farm);
+
+        return response()->json([
+            'status'         => $result['ok'],
+            'message'        => $result['message'],
+            'sections_count' => $result['sections_count'],
+        ], $result['ok'] ? 200 : 422);
+    }
+
     public function deleteFarm($id)
 {
     try {
@@ -2059,7 +2125,12 @@ public function addTodaysQuantity(Request $request){
 
         // Refused rather than silently harvested. Closing someone's crop is
         // not a side effect of tidying up a tank list.
-        if ((int) $tank->status === 1) {
+        //
+        // A tank with no stocking date is NOT somebody's crop, whatever its
+        // status column says — nothing was ever put in it. Those used to be
+        // refused with "harvest it first", which cannot be done to an empty
+        // pond. See Tank::isRemovable().
+        if (!$tank->isRemovable()) {
             return response()->json([
                 'status'  => false,
                 'message' => 'This tank is active. Harvest it first, then delete it.',
@@ -2606,10 +2677,22 @@ public function addTodaysQuantity(Request $request){
            
        
 
+           // How the farm is laid out, sent with its tanks.
+           //
+           // The app's edit form used to take this from the FarmData handed to
+           // it by the screen behind, which is a COPY made when the farm list
+           // was last fetched. Add a section, go back, open the form again and
+           // that copy still said two — so the form drew two cards, offered
+           // "Add Section C" for a farm that already had four, and the server
+           // refused it. Sent with the tanks it cannot go stale: the form asks
+           // for them every time it opens.
+           $sectionsCount = Farm::where('id', $farm_id)->value('sections_count');
+
            if ($Tanks->isEmpty()) {
                return response()->json([
                    'status' => false,
                    'message' => 'No farms Tanks found',
+                   'sections_count' => $sectionsCount,
                    'data' => []
                ], 404);
            }
@@ -2617,6 +2700,7 @@ public function addTodaysQuantity(Request $request){
            return response()->json([
                'status' => true,
                'message' => 'Farm Tank fetched successfully',
+               'sections_count' => $sectionsCount,
                // The day the figures above describe. Echoed back because a
                // future date is clamped to today, so the screen shows the
                // day it actually got rather than the one it asked for.

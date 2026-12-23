@@ -54,24 +54,70 @@ class Tank extends Model
     /**
      * What this tank is CALLED, wherever a person sees it.
      *
-     * On a sectioned farm "Section B Tank 3"; on an ordinary farm just
-     * "Tank 3". One method, because the app's tank list, the admin panel,
-     * the feed screens, the activity log and the PDF report all print this
-     * and must never disagree about the same pond — a report headed
-     * "Tank 3" for a farm with three of them is worse than no report.
+     * On a sectioned farm "Tank-B3"; on an ordinary farm just "Tank3". One
+     * method, because the app's tank list, the admin panel, the feed screens,
+     * the activity log and the PDF report all print this and must never
+     * disagree about the same pond — a report headed "Tank3" for a farm with
+     * three of them is worse than no report.
      *
      * Built from `section` + `tank_name` rather than stored, so renaming a
      * tank or moving a section never leaves a stale label behind.
      */
     public function getDisplayNameAttribute(): string
     {
-        $name = trim((string) $this->tank_name) ?: 'Tank';
+        return self::label($this->tank_name, $this->section);
+    }
 
-        if (!$this->section) {
+    /**
+     * Compose a tank's label from a name and a section.
+     *
+     * The section letter goes INSIDE the name, next to the number: 'Tank1' in
+     * Section B reads "Tank-B1". The farmer says "Tank B one", so the letter
+     * belongs to the tank rather than sitting in front of it as a prefix.
+     *
+     * Static and taking both parts because the activity log holds a snapshot
+     * of the name from when a change happened, not the tank itself, and the
+     * two must still spell a pond the same way.
+     */
+    public static function label(?string $name, ?string $section): string
+    {
+        $name = trim((string) $name) ?: 'Tank';
+
+        if (!$section) {
             return $name;
         }
 
-        return 'Section ' . $this->section . ' ' . $name;
+        // 'Tank1' → 'Tank-B1'. The number is the part a farmer says out loud,
+        // so the letter sits immediately before it.
+        if (preg_match('/^(.*?)\s*(\d+)\s*$/', $name, $m)) {
+            $stem = trim($m[1]);
+
+            return ($stem === '' ? 'Tank' : $stem) . '-' . $section . $m[2];
+        }
+
+        // A tank named without a number — 'North pond' — still says where it
+        // is, just with nothing to sit in front of.
+        return $name . '-' . $section;
+    }
+
+    /**
+     * Whether this tank can be deleted without closing someone's crop.
+     *
+     * Two cases, and they are not the same thing:
+     *
+     *  - INACTIVE. Its crop is finished; deleting it takes nothing away that
+     *    is still running.
+     *  - NO STOCKING DATE. The pond was listed but never stocked, so there is
+     *    no crop to harvest. These used to be refused with "harvest it first",
+     *    which a farmer cannot act on — there is nothing in the tank.
+     *
+     * An ACTIVE tank with a stocking date is somebody's current work and is
+     * refused: removing it would pull its feed out of the farm's totals
+     * mid-season and leave the store reading wrong.
+     */
+    public function isRemovable(): bool
+    {
+        return (int) $this->status !== 1 || $this->stocking_date === null;
     }
 
     public function farm()
